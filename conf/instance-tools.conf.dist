@@ -149,3 +149,13 @@ VoATeleporter.Target.Inside.X = -406.07938
 VoATeleporter.Target.Inside.Y = -103.20971
 VoATeleporter.Target.Inside.Z = 104.65892
 VoATeleporter.Target.Inside.O = 0
+
+# Custom SQL storage. Options are read at startup; changing them requires a restart.
+# CustomDatabase: 1-64 ASCII letters, digits or underscores; invalid names stop startup.
+# Use a different database per realm when multiple realms share one MySQL server.
+InstanceTools.CustomDatabase = "customs"
+# AutoUpdate: 1 applies bundled custom migrations and stops startup on failure.
+# Set to 0 only when an external migrator has already prepared the custom schema.
+InstanceTools.AutoUpdate = 1
+# SqlDirectory: empty is not valid when AutoUpdate=1. The default derives from SourceDirectory.
+# InstanceTools.SqlDirectory = "/azerothcore/modules/mod-instance-tools/data/sql/customs"

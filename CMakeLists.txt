@@ -1,13 +1,7 @@
-cmake_minimum_required(VERSION 3.5)
-project(mod-instance-tools)
+AC_ADD_SCRIPT("${CMAKE_CURRENT_LIST_DIR}/src")
+AC_ADD_CONFIG_FILE("${CMAKE_CURRENT_LIST_DIR}/conf/instance-tools.conf.dist")
 
-set(scripts_STAT_SRCS
-  src/instance_reset.cpp
-  src/autoupdate.cpp
-  src/voa_teleport.cpp
-)
-
-AC_ADD_SCRIPT("${scripts_STAT_SRCS}")
-AC_ADD_CONFIG_FILE(conf/instance_tools.conf.dist)
-
-message(STATUS "-> module 'mod-instance-tools' loaded.")
+set_property(GLOBAL APPEND PROPERTY ACORE_MODULE_TEST_SOURCES
+  "${CMAKE_CURRENT_LIST_DIR}/tests/InstanceToolsDatabaseTest.cpp")
+set_property(GLOBAL APPEND PROPERTY ACORE_MODULE_TEST_INCLUDES
+  "${CMAKE_CURRENT_LIST_DIR}/src")

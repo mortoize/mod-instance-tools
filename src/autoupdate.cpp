@@ -1,299 +1,185 @@
-// modules/mod-instance-tools/src/autoupdate.cpp
+// SPDX-License-Identifier: AGPL-3.0-or-later
+#include "InstanceToolsDatabase.h"
 
-#include "ScriptMgr.h"
-#include "DatabaseEnv.h"
 #include "Config.h"
-#include "Log.h"
 #include "CryptoHash.h"
-#include "Util.h"
+#include "DatabaseEnv.h"
+#include "Log.h"
+#include "ScriptMgr.h"
+#include "StringFormat.h"
 
-#include <filesystem>
-#include <fstream>
-#include <sstream>
-#include <string>
-#include <vector>
-#include <unordered_set>
 #include <algorithm>
-#include <cctype>
+#include <cstdlib>
+#include <fstream>
+#include <iostream>
+#include <memory>
+#include <sstream>
+#include <unordered_map>
 
-namespace fs = std::filesystem;
-using Acore::Crypto::SHA1;
-
-// ---------- helpers ----------
-static inline std::string Trim(std::string s)
+namespace
 {
-    auto notspace = [](int ch){ return !std::isspace(ch); };
-    s.erase(s.begin(), std::find_if(s.begin(), s.end(), notspace));
-    s.erase(std::find_if(s.rbegin(), s.rend(), notspace).base(), s.end());
-    return s;
+namespace Db = InstanceToolsDatabase;
+namespace fs = std::filesystem;
+constexpr char ModuleName[] = "mod-instance-tools";
+
+std::string ReadFile(fs::path const& path)
+{
+    std::ifstream input(path, std::ios::binary);
+    if (!input)
+        throw std::runtime_error("Cannot open migration: " + path.string());
+
+    std::ostringstream contents;
+    contents << input.rdbuf();
+    if (input.bad())
+        throw std::runtime_error("Cannot read migration: " + path.string());
+
+    return contents.str();
 }
 
-static std::string StripSqlComments(std::string const& in)
+std::string Sha1Hex(std::string const& data)
 {
-    std::string out; out.reserve(in.size());
-    bool inS=false, inD=false, inB=false; // ' " `
-    for (size_t i=0; i<in.size(); )
+    auto digest = Acore::Crypto::SHA1::GetDigestOf(data);
+    constexpr char Hex[] = "0123456789abcdef";
+    std::string output;
+    for (uint8 byte : digest)
     {
-        char c=in[i], n = (i+1<in.size()? in[i+1] : '\0');
+        output += Hex[byte >> 4];
+        output += Hex[byte & 0xF];
+    }
+    return output;
+}
 
-        if (!inD && !inB && c=='\''){ inS=!inS; out.push_back(c); ++i; continue; }
-        if (!inS && !inB && c=='"'){  inD=!inD; out.push_back(c); ++i; continue; }
-        if (!inS && !inD && c=='`'){  inB=!inB; out.push_back(c); ++i; continue; }
+void ExecuteChecked(WorldDatabaseConnection& connection, std::string const& sql)
+{
+    if (!connection.Execute(sql))
+        throw std::runtime_error("Custom SQL failed; migration was not recorded as applied");
+}
 
-        if (!inS && !inD && !inB)
+void RunMigrations()
+{
+    if (!fs::is_directory(Db::Settings.SqlDirectory / "base"))
+        throw std::runtime_error("Missing custom SQL base directory: " + Db::Settings.SqlDirectory.string());
+
+    // A separate startup-only connection exposes statement success without borrowing a locked pool connection.
+    MySQLConnectionInfo info = *WorldDatabase.GetConnectionInfo();
+    WorldDatabaseConnection connection(info);
+    if (connection.Open() != 0)
+        throw std::runtime_error("Cannot open the custom SQL migration connection");
+
+    auto schema = Db::QuoteIdentifier(Db::Settings.Database);
+    ExecuteChecked(connection, "CREATE DATABASE IF NOT EXISTS " + schema +
+        " DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");
+    ExecuteChecked(connection, "CREATE TABLE IF NOT EXISTS " + schema + ".`gv_updates` ("
+        "`id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT, `module` VARCHAR(64) NOT NULL,"
+        "`filename` VARCHAR(255) NOT NULL, `sha1` CHAR(40) NOT NULL DEFAULT '',"
+        "`applied_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY (`id`),"
+        "UNIQUE KEY `uq_module_file` (`module`,`filename`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+
+    // The sentinel guarantees a result row even for a fresh schema, so query errors cannot look like empty history.
+    std::unique_ptr<ResultSet> history(connection.Query(Acore::StringFormat(
+        "SELECT `filename`,`sha1` FROM {}.`gv_updates` WHERE `module`='{}' UNION ALL SELECT '', ''",
+        schema, ModuleName)));
+    if (!history)
+        throw std::runtime_error("Cannot read custom SQL migration history");
+
+    std::unordered_map<std::string, std::string> applied;
+    while (history->NextRow())
+    {
+        auto fields = history->Fetch();
+        auto filename = fields[0].Get<std::string>();
+        if (!filename.empty())
+            applied.emplace(filename, fields[1].Get<std::string>());
+    }
+    history.reset();
+
+    for (auto const& [label, directory] : std::vector<std::pair<std::string, std::string>>{
+        {"base", "base"}, {"include", "updates_include"}, {"updates", "updates"}})
+    {
+        fs::path phase = Db::Settings.SqlDirectory / directory;
+        if (!fs::exists(phase))
+            continue;
+
+        std::vector<fs::path> files;
+        for (auto const& entry : fs::directory_iterator(phase))
+            if (entry.is_regular_file() && entry.path().extension() == ".sql")
+                files.push_back(entry.path());
+
+        std::sort(files.begin(), files.end());
+        for (auto const& path : files)
         {
-            if (c=='-' && n=='-'){ i+=2; while (i<in.size() && in[i]!='\n') ++i; continue; }
-            if (c=='#'){ ++i; while (i<in.size() && in[i]!='\n') ++i; continue; }
-            if (c=='/' && n=='*'){
-                i+=2;
-                while (i+1<in.size() && !(in[i]=='*' && in[i+1]=='/')) ++i;
-                if (i+1<in.size()) i+=2;
+            // Preserve keys written by the original updater (for example base/base/instance_reset.sql).
+            std::string key = label + "/" + directory + "/" + path.filename().string();
+            std::string raw = ReadFile(path);
+            std::string digest = Sha1Hex(raw);
+            if (auto existing = applied.find(key); existing != applied.end())
+            {
+                if (existing->second != digest)
+                    throw std::runtime_error("Previously applied migration changed: " + key);
+
                 continue;
             }
+            // Escape external filenames before placing them in the tracking statement.
+            std::string escapedKey = key;
+            WorldDatabase.EscapeString(escapedKey);
+            if (raw.starts_with("\xEF\xBB\xBF"))
+                raw.erase(0, 3);
+
+            Db::ApplyMigration(raw, Db::Settings.Database,
+                [&](std::string const& statement) { return connection.Execute(statement); },
+                [&]
+                {
+                    ExecuteChecked(connection, Acore::StringFormat(
+                        "INSERT INTO {}.`gv_updates` (`module`,`filename`,`sha1`) VALUES ('{}','{}','{}')",
+                        schema, ModuleName, escapedKey, digest));
+                });
+            LOG_INFO("module", "{} applied {} to {}", ModuleName, key, Db::Settings.Database);
         }
-
-        out.push_back(c); ++i;
-    }
-    return out;
-}
-
-static std::vector<std::string> SplitSqlStatements(std::string const& src)
-{
-    std::vector<std::string> out;
-    std::string cur; cur.reserve(src.size());
-    bool inS=false, inD=false, inB=false;
-
-    auto isIgnore = [](std::string s){
-        std::transform(s.begin(), s.end(), s.begin(), [](unsigned char ch){ return std::toupper(ch); });
-        return s.rfind("USE ",0)==0 || s.rfind("DELIMITER ",0)==0 || s=="SELECT 1";
-    };
-
-    for (size_t i=0;i<src.size();++i)
-    {
-        char c=src[i];
-        if (c=='\'' && !inD && !inB){ inS=!inS; cur.push_back(c); continue; }
-        if (c=='"'  && !inS && !inB){ inD=!inD; cur.push_back(c); continue; }
-        if (c=='`'  && !inS && !inD){ inB=!inB; cur.push_back(c); continue; }
-
-        if (c==';' && !inS && !inD && !inB)
-        {
-            std::string stmt = Trim(cur); cur.clear();
-            if (!stmt.empty() && !isIgnore(stmt)) out.emplace_back(std::move(stmt));
-            continue;
-        }
-        cur.push_back(c);
-    }
-    std::string tail = Trim(cur);
-    if (!tail.empty())
-    {
-        auto up = tail; std::transform(up.begin(), up.end(), up.begin(), [](unsigned char ch){ return std::toupper(ch); });
-        if (!(up.rfind("USE ",0)==0 || up.rfind("DELIMITER ",0)==0 || up=="SELECT 1"))
-            out.emplace_back(std::move(tail));
-    }
-    return out;
-}
-
-static std::string ReadFile(std::string const& path)
-{
-    std::ifstream in(path, std::ios::in | std::ios::binary);
-    if (!in) return {};
-    std::ostringstream ss; ss << in.rdbuf();
-    return ss.str();
-}
-
-static std::string Sha1Hex(std::string const& data)
-{
-    auto const d = SHA1::GetDigestOf(data);
-    static char const* hex="0123456789abcdef";
-    std::string out; out.reserve(d.size()*2);
-    for (uint8_t b : d){ out.push_back(hex[(b>>4)&0xF]); out.push_back(hex[b&0xF]); }
-    return out;
-}
-
-// Název modulu detekovaný z cesty
-static std::string DetectModuleName()
-{
-    fs::path p(__FILE__);
-    fs::path modDir = p.parent_path().parent_path();
-    return modDir.filename().string();
-}
-
-// --- tracking tabulka ---
-static void EnsureTrackingTable()
-{
-    WorldDatabase.DirectExecute(
-        "CREATE DATABASE IF NOT EXISTS `customs` "
-        "DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");
-
-    WorldDatabase.DirectExecute(
-        "CREATE TABLE IF NOT EXISTS `customs`.`gv_updates` ("
-        "  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,"
-        "  `module` VARCHAR(64) NOT NULL,"
-        "  `filename` VARCHAR(255) NOT NULL,"
-        "  `sha1` CHAR(40) NOT NULL DEFAULT '',"
-        "  `applied_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,"
-        "  PRIMARY KEY (`id`),"
-        "  UNIQUE KEY `uq_module_file` (`module`,`filename`)"
-        ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;"
-    );
-}
-
-static std::unordered_set<std::string> LoadApplied(std::string const& moduleName)
-{
-    std::unordered_set<std::string> seen;
-    if (QueryResult r = WorldDatabase.Query(
-            "SELECT `filename` FROM `customs`.`gv_updates` WHERE `module` = '{}'", moduleName))
-        do { seen.insert(r->Fetch()[0].Get<std::string>()); } while (r->NextRow());
-    return seen;
-}
-
-static void MarkApplied(std::string const& moduleName, std::string const& filename, std::string const& sha1)
-{
-    WorldDatabase.DirectExecute(
-        "INSERT INTO `customs`.`gv_updates` (`module`,`filename`,`sha1`) "
-        "VALUES ('{}','{}','{}') "
-        "ON DUPLICATE KEY UPDATE `sha1`=VALUES(`sha1`), `applied_at`=CURRENT_TIMESTAMP",
-        moduleName, filename, sha1
-    );
-}
-
-// ---------- early bootstrap ----------
-static void EnsureBootstrapEarly()
-{
-    WorldDatabase.DirectExecute(
-        "CREATE DATABASE IF NOT EXISTS `customs` "
-        "DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");
-
-    EnsureTrackingTable();
-}
-
-// ---------- file collect ----------
-static void CollectSqlFiles(std::string const& root, std::vector<std::string>& out)
-{
-    std::error_code ec;
-    if (!fs::exists(root, ec))
-    {
-        LOG_INFO("gv.customs", "[customs] Dir not found: {}", root);
-        return;
-    }
-    for (auto const& de : fs::directory_iterator(root, ec))
-    {
-        if (ec) break;
-        if (!de.is_regular_file()) continue;
-        auto p = de.path();
-        if (p.has_extension() && ::StringEqualI(p.extension().string(), ".sql"))
-            out.emplace_back(p.string());
-    }
-    std::sort(out.begin(), out.end());
-}
-
-// ---------- executor ----------
-static bool ExecuteSqlFile(std::string const& moduleName, std::string const& filePath, std::string const& filenameKey)
-{
-    std::string raw = ReadFile(filePath);
-    std::string sha = Sha1Hex(raw);
-
-    if (raw.empty())
-    {
-        LOG_WARN("gv.customs", "[customs] Empty file -> mark applied: {} (sha1={})", filenameKey, sha);
-        MarkApplied(moduleName, filenameKey, sha);
-        return true;
-    }
-
-    if (raw.size() >= 3 && (unsigned char)raw[0] == 0xEF && (unsigned char)raw[1] == 0xBB && (unsigned char)raw[2] == 0xBF)
-        raw.erase(0,3);
-
-    std::string cleaned = StripSqlComments(raw);
-    auto stmts = SplitSqlStatements(cleaned);
-
-    if (stmts.empty())
-    {
-        LOG_INFO("gv.customs", "[customs] {}: nothing to execute after stripping comments (mark applied).", filenameKey);
-        MarkApplied(moduleName, filenameKey, sha);
-        return true;
-    }
-
-    LOG_INFO("gv.customs", "[customs] Executing {} statement(s) from {}", stmts.size(), filenameKey);
-    for (auto const& s : stmts)
-    {
-        std::string prev = s.substr(0, std::min<size_t>(160, s.size()));
-        WorldDatabase.DirectExecute(s);
-        LOG_DEBUG("gv.customs", "[customs] exec: {}{}", prev.c_str(), s.size()>160?" ...":"");
-    }
-
-    MarkApplied(moduleName, filenameKey, sha);
-    LOG_INFO("gv.customs", "[customs] Applied: {}", filenameKey);
-    return true;
-}
-
-static std::string RelKey(std::string const& root, std::string const& full)
-{
-    std::error_code ec;
-    auto rel = fs::relative(full, root, ec);
-    if (!ec) return (fs::path(root).filename() / rel).string();
-    return fs::path(full).filename().string();
-}
-
-static void RunPass(char const* label, fs::path const& dir, std::string const& moduleName, std::unordered_set<std::string>& applied, uint32& nApplied)
-{
-    std::vector<std::string> files; CollectSqlFiles(dir.string(), files);
-    for (auto const& full : files)
-    {
-        std::string filenameKey = (std::string(label) + "/" + RelKey(dir.string(), full));
-        if (applied.count(filenameKey)) continue;
-        if (ExecuteSqlFile(moduleName, full, filenameKey)){ applied.insert(filenameKey); ++nApplied; }
     }
 }
 
-// ---------- module root ----------
-static fs::path ModuleRoot()
-{
-    fs::path p(__FILE__);
-    return p.parent_path().parent_path();
-}
-
-// ---------- WorldScript ----------
 class IT_Customs_UpdaterWS : public WorldScript
 {
 public:
-    IT_Customs_UpdaterWS()
-        : WorldScript("IT_Customs_UpdaterWS", std::vector<uint16>{ WORLDHOOK_ON_AFTER_CONFIG_LOAD, WORLDHOOK_ON_STARTUP }) {}
+    IT_Customs_UpdaterWS() : WorldScript("IT_Customs_UpdaterWS", std::vector<uint16>{
+        WORLDHOOK_ON_AFTER_CONFIG_LOAD, WORLDHOOK_ON_STARTUP }) { }
 
-    void OnAfterConfigLoad(bool /*reload*/) override
+    void OnAfterConfigLoad(bool reload) override
     {
-        LOG_INFO("gv.customs", "[customs] Early bootstrap (schema + tracking)...");
-        EnsureBootstrapEarly();
+        // Changing schema while requests are running would mix realm state. Apply changes on restart.
+        if (reload)
+            return;
+
+        Db::Settings.Database = sConfigMgr->GetOption<std::string>("InstanceTools.CustomDatabase", "customs");
+        Db::Settings.AutomaticUpdates = sConfigMgr->GetOption<bool>("InstanceTools.AutoUpdate", true);
+        auto source = sConfigMgr->GetOption<std::string>("SourceDirectory", ".");
+        auto defaultPath = (fs::path(source) / "modules" / ModuleName / "data/sql/customs").string();
+        Db::Settings.SqlDirectory = sConfigMgr->GetOption<std::string>("InstanceTools.SqlDirectory", defaultPath);
+        if (!Db::IsValidIdentifier(Db::Settings.Database))
+        {
+            std::cerr << ModuleName << ": invalid InstanceTools.CustomDatabase\n";
+            std::exit(EXIT_FAILURE);
+        }
     }
 
     void OnStartup() override
     {
-        std::string moduleName = DetectModuleName();
+        if (!Db::Settings.AutomaticUpdates)
+            return;
 
-        fs::path root    = ModuleRoot();
-        fs::path sqlRoot = root / "data/sql/customs";
-        fs::path dirBase = sqlRoot / "base";
-        fs::path dirInc  = sqlRoot / "updates_include";
-        fs::path dirUpd  = sqlRoot / "updates";
-
-        LOG_INFO("gv.customs", "┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓");
-        LOG_INFO("gv.customs", "┃ Instance Tools – Customs SQL Updater ┃");
-        LOG_INFO("gv.customs", "┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛");
-        LOG_INFO("gv.customs", "[customs] Module: {}", moduleName);
-        LOG_INFO("gv.customs", "[customs] SQL root: {}", sqlRoot.string());
-
-        auto applied    = LoadApplied(moduleName);
-        uint32 appliedN = 0;
-
-        RunPass("base",    dirBase, moduleName, applied, appliedN);
-        RunPass("include", dirInc,  moduleName, applied, appliedN);
-        RunPass("updates", dirUpd,  moduleName, applied, appliedN);
-
-        if (appliedN==0) LOG_INFO("gv.customs","[customs] Nothing to update – up to date.");
-        else             LOG_WARN("gv.customs","[customs] Applied {} file(s). If schema/gameplay changed, restart is recommended.", appliedN);
+        try
+        {
+            RunMigrations();
+        }
+        catch (std::exception const& error)
+        {
+            LOG_ERROR("module", "{} custom SQL startup failed: {}", ModuleName, error.what());
+            std::cerr << ModuleName << " custom SQL startup failed: " << error.what() << '\n';
+            std::exit(EXIT_FAILURE);
+        }
     }
 };
+}
 
-// registrace
 void RegisterInstanceToolsCustomsUpdater()
 {
     new IT_Customs_UpdaterWS();

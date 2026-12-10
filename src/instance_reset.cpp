@@ -1,33 +1,32 @@
-// src/instance_reset.cpp
-#include "ScriptMgr.h"
-#include "World.h"
-#include "Config.h"
 #include "Chat.h"
-#include "Player.h"
+#include "Config.h"
 #include "Creature.h"
+#include "CreatureData.h"
 #include "DBCStores.h"
 #include "DatabaseEnv.h"
-#include "MapMgr.h"
-#include "ScriptedGossip.h"
-#include "MapInstanced.h"
+#include "Group.h"
 #include "InstanceSaveMgr.h"
-#include "SharedDefines.h"
+#include "InstanceToolsDatabase.h"
+#include "MapInstanced.h"
+#include "MapMgr.h"
 #include "ObjectAccessor.h"
 #include "ObjectMgr.h"
-#include "Group.h"
-#include "CreatureData.h"
+#include "Player.h"
+#include "ScriptMgr.h"
+#include "ScriptedGossip.h"
+#include "SharedDefines.h"
+#include "World.h"
+#include "itools_names.h"
 
-#include <vector>
+#include <algorithm>
+#include <cctype>
 #include <ctime>
-#include <string>
 #include <sstream>
+#include <string>
 #include <tuple>
 #include <unordered_map>
 #include <unordered_set>
-#include <algorithm>
-#include <cctype>
-
-#include "itools_names.h"
+#include <vector>
 
 namespace itools
 {
@@ -438,7 +437,7 @@ static bool CheckAndConsumeWorldBossLimit(Player* player, uint32 creatureId, boo
 
     {
         std::ostringstream q;
-        q << "SELECT window_start, used FROM customs.instance_reset_limit "
+        q << InstanceToolsDatabase::Sql("SELECT window_start, used FROM customs.instance_reset_limit ")
           << "WHERE guid=" << guidLow
           << " AND kind=" << uint32(LimitKind::WorldBossWeek)
           << " AND map_id=" << creatureId
@@ -472,7 +471,8 @@ static bool CheckAndConsumeWorldBossLimit(Player* player, uint32 creatureId, boo
     ++used;
 
     std::ostringstream up;
-    up << "REPLACE INTO customs.instance_reset_limit (guid,kind,map_id,difficulty,window_start,used) VALUES ("
+    up << InstanceToolsDatabase::Sql(
+        "REPLACE INTO customs.instance_reset_limit (guid,kind,map_id,difficulty,window_start,used) VALUES (")
        << guidLow << ","
        << uint32(LimitKind::WorldBossWeek) << ","
        << creatureId << ","
@@ -501,7 +501,7 @@ static bool CheckAndConsumeLimit(Player* player, bool isRaid, uint32 mapId, uint
 
     {
         std::ostringstream q;
-        q << "SELECT window_start, used FROM customs.instance_reset_limit "
+        q << InstanceToolsDatabase::Sql("SELECT window_start, used FROM customs.instance_reset_limit ")
           << "WHERE guid=" << guidLow
           << " AND kind=" << uint32(lk)
           << " AND map_id=" << mapId
@@ -540,7 +540,8 @@ static bool CheckAndConsumeLimit(Player* player, bool isRaid, uint32 mapId, uint
     ++used;
 
     std::ostringstream up;
-    up << "REPLACE INTO customs.instance_reset_limit (guid,kind,map_id,difficulty,window_start,used) VALUES ("
+    up << InstanceToolsDatabase::Sql(
+        "REPLACE INTO customs.instance_reset_limit (guid,kind,map_id,difficulty,window_start,used) VALUES (")
        << guidLow << ","
        << uint32(lk) << ","
        << mapId << ","
@@ -593,7 +594,7 @@ static Price PriceForInstance(uint32 mapId, Difficulty diff, bool isRaid)
 
         std::ostringstream q;
         q << "SELECT enabled, price_gold, emblem_item, emblem_count, IFNULL(display_name,'') "
-          << "FROM customs.instance_reset_catalog "
+          << InstanceToolsDatabase::Sql("FROM customs.instance_reset_catalog ")
           << "WHERE map_id=" << mapId
           << " AND difficulty=" << catDiff;
 
@@ -608,7 +609,7 @@ static Price PriceForInstance(uint32 mapId, Difficulty diff, bool isRaid)
     {
         std::ostringstream q;
         q << "SELECT enabled, price_gold, emblem_item, emblem_count, IFNULL(display_name,'') "
-          << "FROM customs.instance_reset_catalog "
+          << InstanceToolsDatabase::Sql("FROM customs.instance_reset_catalog ")
           << "WHERE map_id=" << mapId
           << " AND difficulty=" << uint32(diff);
 
@@ -669,7 +670,7 @@ static std::string GetCreatureTemplateName(uint32 entry)
 static std::vector<uint32> GetWorldSpawnGuidsForEntry(uint32 creatureId)
 {
     std::vector<uint32> guids;
-    if (QueryResult res = WorldDatabase.Query("SELECT guid FROM creature WHERE id1 = {}", creatureId))
+    if (QueryResult res = WorldDatabase.Query("SELECT guid FROM creature WHERE id = {}", creatureId))
     {
         do
             guids.push_back(res->Fetch()[0].Get<uint32>());
@@ -698,8 +699,9 @@ static std::vector<WorldBossRow> BuildWorldBossRows()
     time_t now = std::time(nullptr);
 
     if (QueryResult cat = WorldDatabase.Query(
-            "SELECT id, creature_id, enabled, price_gold, emblem_item, emblem_count, IFNULL(display_name,'') "
-            "FROM customs.worldboss_reset_catalog"))
+            InstanceToolsDatabase::Sql(
+                "SELECT id, creature_id, enabled, price_gold, emblem_item, emblem_count, IFNULL(display_name,'') "
+                "FROM customs.worldboss_reset_catalog")))
     {
         do
         {
@@ -783,7 +785,7 @@ static bool ForceRespawnWorldSpawn(uint32 spawnGuid)
     // Must clear in-memory respawn before LoadFromDB, otherwise creature loads as dead.
     ClearWorldBossRespawnState(map, spawnGuid);
 
-    ObjectGuid guid = ObjectGuid::Create<HighGuid::Unit>(data->id1, spawnGuid);
+    ObjectGuid guid = ObjectGuid::Create<HighGuid::Unit>(data->id, spawnGuid);
 
     if (Creature* existing = map->GetCreature(guid))
     {
@@ -911,7 +913,9 @@ static std::vector<WorldBossRow> FilterWorldBossesByLimit(Player* player, std::v
 static std::string FetchWorldBossCatalogDisplayName(uint32 creatureId)
 {
     if (QueryResult res = WorldDatabase.Query(
-            "SELECT IFNULL(display_name,'') FROM customs.worldboss_reset_catalog WHERE creature_id = {} LIMIT 1",
+            InstanceToolsDatabase::Sql(
+                "SELECT IFNULL(display_name,'') FROM customs.worldboss_reset_catalog WHERE creature_id = {} LIMIT "
+                "1"),
             creatureId))
         return res->Fetch()[0].Get<std::string>();
     return {};
@@ -963,7 +967,8 @@ static std::string CatalogGossipName(std::string const& fromCatalog, std::string
 static std::string FetchCatalogDisplayName(uint32 mapId, uint32 catalogDifficulty)
 {
     std::ostringstream q;
-    q << "SELECT IFNULL(display_name,'') FROM customs.instance_reset_catalog WHERE map_id=" << mapId
+    q << InstanceToolsDatabase::Sql(
+        "SELECT IFNULL(display_name,'') FROM customs.instance_reset_catalog WHERE map_id=") << mapId
       << " AND difficulty=" << catalogDifficulty << " LIMIT 1";
     if (QueryResult res = WorldDatabase.Query(q.str().c_str()))
         return res->Fetch()[0].Get<std::string>();
@@ -1100,7 +1105,7 @@ static MenuState BuildMenuStateFor(Player* pl)
     {
         std::ostringstream q;
         q << "SELECT enabled, price_gold, emblem_item, emblem_count, IFNULL(display_name,'') "
-          << "FROM customs.instance_reset_catalog "
+          << InstanceToolsDatabase::Sql("FROM customs.instance_reset_catalog ")
           << "WHERE map_id=" << mapId << " AND difficulty=4";
 
         Price pAll;
@@ -2252,7 +2257,7 @@ public:
             std::vector<std::tuple<uint32,uint8,uint32>> out;
             std::ostringstream q;
             q << "SELECT map_id, difficulty, used "
-              << "FROM customs.instance_reset_limit "
+              << InstanceToolsDatabase::Sql("FROM customs.instance_reset_limit ")
               << "WHERE guid=" << guidLow
               << " AND kind=" << uint32(kind)
               << " AND window_start >= " << uint32(since)
