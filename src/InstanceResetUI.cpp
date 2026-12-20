@@ -253,6 +253,8 @@ public:
             ShowResetRoot(player, creature);
         else if (action == Close)
             CloseGossipMenuFor(player);
+        else if (action == Info || action == 9199)
+            Finish(player, creature);
         else if (HandleWorldBossSelect(player, creature, action))
             return true;
         else if (action == menu->LastAction && !menu->Receipt.empty())

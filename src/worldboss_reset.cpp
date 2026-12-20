@@ -69,8 +69,8 @@ static void ShowOnlyLeaderInfo(Player* player, Creature* creature)
 {
     ClearGossipMenuFor(player);
     AddGossipItemFor(player, GOSSIP_ICON_CHAT,
-                     T("Resetovat můžeš pouze mimo partu/raid, nebo pokud jsi leader groupy.",
-                       "You can reset only when not in a group/raid, or if you're the group leader."),
+                         T("World bossy můžeš obnovit pouze mimo skupinu nebo jako její leader.",
+                           "World boss respawns require you to be solo or the group leader."),
                      GOSSIP_SENDER_MAIN, 0u);
     SendGossipMenuFor(player, 1, creature->GetGUID());
 }
