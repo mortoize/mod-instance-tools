@@ -1,110 +1,56 @@
-# ==========================================
-# Instance Reset
-# ==========================================
-
-# Jazyk hlášek: cs | en
-# Messages language: cs | en
-InstanceTools.Locale = cs
-
-# === Instance Reset NPC ===
-# Zapnout/vypnout modul reset NPC
-# Enable/disable reset NPC module
+# Instance Tools - paid personal lockout resets
+# Existing Czech locale remains supported; unknown locales fall back to English.
+InstanceTools.Locale = en
 ResetNPC.Enable = 1
 
-# Povolit menu „World Boss“ u reset NPC (zobrazí se jen pokud je boss mrtvý a je v creature_respawn)
-# Enable „World Boss“ menu on reset NPC (shown only when a catalog boss is dead in creature_respawn)
-ResetNPC.WorldBoss.Enable = 0
+# Account/realm permission: InstanceTools.Reset.Use (100003).
+# Grants never make purchases free. Every character pays and clears only its own lock.
+# Gold per logical lockout. Normal/heroic share an offer only when the core shares that lock.
+# Range: 0..214748 gold. Invalid values make that category unavailable. Explicit 0 is free.
+# Defaults: Classic 100/200; TBC 50/250/625; WotLK 100/1000/2500.
+ResetNPC.Price.Classic.Raid20.Gold = 100
+ResetNPC.Price.Classic.Raid40.Gold = 200
+ResetNPC.Price.TBC.Party.Gold = 50
+ResetNPC.Price.TBC.Raid10.Gold = 250
+ResetNPC.Price.TBC.Raid25.Gold = 625
+ResetNPC.Price.WotLK.Party.Gold = 100
+ResetNPC.Price.WotLK.Raid10.Gold = 1000
+ResetNPC.Price.WotLK.Raid25.Gold = 2500
 
-# Povolí/Zakáže reset v instanci
-# Enable/Disable reset in instance
-ResetNPC.Checks.RequireNotInInstance = 1
-
-# Povolí/Zakáže reset v combatu
-# Enable/Disable reset in combat
-ResetNPC.Checks.RequireNotInCombat = 1
-
-# Pokud je 1, leader může resetovat instance locky pro celou partu/raid
-#     (pouze členům, kteří sdílí stejné instance ID). Menu uvidí jen solo hráč
-#     nebo leader skupiny.
-#
-# Pokud je 0, reset se týká pouze hráče, který ho spustil. Menu je dostupné
-#     všem (není potřeba být leader).
-#
-# Poznámka: Při hodnotě 0 se ResetNPC.Limits.ApplyToMember ignoruje.
-#
-#
-#
-# If set to 1, the group/raid leader can reset instance locks for the whole
-#     group (only members sharing the same instance ID). The menu is visible only
-#     to solo players or the group leader.
-#
-# If set to 0, the reset affects only the player who triggered it. The menu
-#     is visible to everyone (no leader requirement).
-#
-# Note: When set to 0, ResetNPC.Limits.ApplyToMember is ignored.
-ResetNPC.Reset.Group = 1
-
-# Pokud je 1 a zároveň ResetNPC.Reset.Group = 1, kontrolují a odečítají se
-#     limity i u členů skupiny, kterým je reset aplikován.
-#
-# Pokud je 0 a ResetNPC.Reset.Group = 1, limity členů se nekontrolují ani
-#     neodečítají (pouze leaderovi). Může sloužit jako „bypass“ pro členy.
-#
-# Pokud je ResetNPC.Reset.Group = 0, tento klíč se ignoruje (resetuje se jen
-#     spouštějící hráč a limity se řeší jen u něj).
-#
-#
-#
-# If 1 and ResetNPC.Reset.Group = 1, limits are checked and consumed for all
-#     affected group members.
-#
-# If 0 and ResetNPC.Reset.Group = 1, members’ limits are neither checked nor
-#     consumed (only the leader’s are). This can act as a member “bypass”.
-#
-# If ResetNPC.Reset.Group = 0, this key is ignored (only the triggering player
-#     is reset; only their limits apply).
-ResetNPC.Limits.ApplyToMember = 1
-
-# Denní limit pro dungeony
-# Daily limit for dungeons
-ResetNPC.Limits.HeroicPerDay = 2
-
-# Týdenní limit pro raidy
-# Weekly limit for raids
-ResetNPC.Limits.RaidPerWeek = 2
-
-# Týdenní limit pro world bossy (0 = neomezeno). Sdílí týdenní okno s raidy.
-# Weekly limit for world bosses (0 = unlimited). Uses the same weekly window as raids.
-ResetNPC.Limits.WorldBossPerWeek = 2
-
-# Denní reset (HH:MM, 24h). Pokud je teď před HH:MM → bere včerejší HH:MM.
-# Daily reset start time (HH:MM, 24h). If now < HH:MM → uses yesterday HH:MM.
-ResetNPC.Limits.Daily.ResetTime = 05:00
-
-# Týdenní reset – den v týdnu (0..6, 0=neděle) nebo slovem:
-#  Neděle, Pondělí, Úterý, Středa, Čtvrtek, Pátek, Sobota
-#   (CZ varianty: Neděle/Pondělí/Úterý/Středa/Čtvrtek/Pátek/Sobota; i bez diakritiky; zkratky NE/PO/ÚT/ST/ČT/PÁ/SO)
-# Weekly reset reset day (0..6 where 0=Sunday) or name:
-#  Sunday, Monday, Tuesday, Wednesday, Thursday, Friday, Saturday
-ResetNPC.Limits.Weekly.ResetDay  = NE
-
-# Čas pro týdenní reset (HH:MM, 24h)
-# Weekly reset time (HH:MM, 24h)
+# Maximum purchases per character/map/logical mode during each fixed UTC week.
+# Applies to dungeons and raids, including GM purchases. 0 means unlimited.
+# Legacy HeroicPerDay/RaidPerWeek/ApplyToMember do not apply to paid lockout resets.
+# Range: 0..4294967295. Invalid values disable purchases until corrected.
+# Default: 0
+ResetNPC.Limits.PerWeek = 0
+# UTC is explicit and is the supported timezone. Invalid values disable purchases.
+# Range: UTC
+# Default: UTC
+ResetNPC.Limits.Weekly.TimeZone = UTC
+# Range: 0..6 (Sunday..Saturday). Invalid values disable purchases.
+# Default: 0
+ResetNPC.Limits.Weekly.ResetDay = 0
+# Range: 00:00..23:59. Invalid values disable purchases.
+# Default: 05:00
 ResetNPC.Limits.Weekly.ResetTime = 05:00
 
-# --- Názvy měn / Currency display names ---
-# TokenItem přejmenuj podle toho co používáš jako emblem_item v DB. Gold přejmenuj podle toho jak chces vypisovat zlaťáky.
-# Rename TokenItem according to what you use as emblem_item in the DB. Rename Gold according to how you want to display gold coins.
-InstanceTools.TokenItem.Singular = Mystery Token
-InstanceTools.TokenItem.Dual = Mystery Tokeny
-InstanceTools.TokenItem.Plural = Mystery Tokenů
-InstanceTools.Gold.Singular = Zlatý
-InstanceTools.Gold.Dual = Zlaté
-InstanceTools.Gold.Plural = Zlatých
-
-# GM ignoruje limity
-# GMs bypass limits
+# World boss service retains its own rules, prices and tokens. It is not access-gated above.
+ResetNPC.WorldBoss.Enable = 0
+# These legacy switches affect world boss service only. Paid lockout resets always require
+# the buyer to be outside instances and combat, and never affect a group member.
+ResetNPC.Checks.RequireNotInInstance = 1
+ResetNPC.Checks.RequireNotInCombat = 1
+ResetNPC.Reset.Group = 1
+ResetNPC.Limits.WorldBossPerWeek = 2
 ResetNPC.Limits.GMBypass = 0
+
+# Display names for the unchanged world boss service.
+InstanceTools.TokenItem.Singular = Mystery Token
+InstanceTools.TokenItem.Dual = Mystery Tokens
+InstanceTools.TokenItem.Plural = Mystery Tokens
+InstanceTools.Gold.Singular = gold
+InstanceTools.Gold.Dual = gold
+InstanceTools.Gold.Plural = gold
 
 # ==========================================
 # VoA Teleporter
