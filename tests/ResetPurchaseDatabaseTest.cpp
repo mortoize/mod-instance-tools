@@ -196,3 +196,39 @@ TEST_F(InstanceResetDatabase, RepeatedPaidPurchasesKeepExactAccountingAndReportC
     EXPECT_EQ(Value("SELECT COUNT(*) FROM instance_reset_purchases"), 20u);
     EXPECT_EQ(Value("SELECT COUNT(*) FROM character_instance WHERE guid=2 AND instance=100"), 1u);
 }
+
+TEST_F(InstanceResetDatabase, FiniteAllowanceStartsEmptyAndSeparatesMapsSizesAndModes)
+{
+    ASSERT_TRUE(Connection->Execute("INSERT INTO instance VALUES(101,631,1),(102,631,2),(103,631,0)"));
+    ASSERT_TRUE(Connection->Execute("INSERT INTO character_instance VALUES(1,101,1),(1,102,1)"));
+    ASSERT_EQ(Connection->ExecuteTransaction(Build(10000000, 1)), 0);
+    Offer.Operation = std::string(32, '1');
+    Offer.Item.Map = 724;
+    Offer.Item.Bindings = {{200, 0}};
+    ASSERT_EQ(Connection->ExecuteTransaction(Build(9000000, 1)), 0);
+    Offer.Operation = std::string(32, '2');
+    Offer.Item.Map = 631;
+    Offer.Item.Size = 25;
+    Offer.Item.Mode = 1;
+    Offer.Item.Bindings = {{101, 1}};
+    ASSERT_EQ(Connection->ExecuteTransaction(Build(8000000, 1)), 0);
+    Offer.Operation = std::string(32, '3');
+    Offer.Item.Size = 10;
+    Offer.Item.Mode = 2;
+    Offer.Item.Bindings = {{102, 2}};
+    ASSERT_EQ(Connection->ExecuteTransaction(Build(7000000, 1)), 0);
+
+    ASSERT_TRUE(Connection->Execute("INSERT INTO character_instance VALUES(1,103,1)"));
+    Offer.Operation = std::string(32, '4');
+    Offer.Item.Mode = 0;
+    Offer.Item.Shared = true;
+    Offer.Item.Bindings = {{103, 0}};
+    EXPECT_EQ(Connection->ExecuteTransaction(Build(6000000, 1)), -2);
+    Offer.Operation = std::string(32, '5');
+    Offer.Item.Shared = false;
+    EXPECT_EQ(Connection->ExecuteTransaction(Build(6000000, 1)), -2);
+    EXPECT_EQ(Value("SELECT money FROM characters WHERE guid=1"), 6000000u);
+    EXPECT_EQ(Value("SELECT COUNT(*) FROM instance_reset_purchases"), 4u);
+    EXPECT_EQ(Value("SELECT COUNT(*) FROM character_instance WHERE guid=1 AND instance=103"), 1u);
+    EXPECT_EQ(Value("SELECT COUNT(*) FROM character_instance WHERE guid=2 AND instance=100"), 1u);
+}
