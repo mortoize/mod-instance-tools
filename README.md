@@ -14,7 +14,7 @@
 [![Issues](https://img.shields.io/github/issues/mortoize/mod-instance-tools)](https://github.com/mortoize/mod-instance-tools/issues)
 [![Support](https://img.shields.io/badge/Buy_Me_a_Coffee-support-76b8e7)](https://buymeacoffee.com/mortoize)
 
-[Documentation](docs/README.md) Â· [Releases](https://github.com/mortoize/mod-instance-tools/releases) Â· [Changelog](CHANGELOG.md) Â· [Support](SUPPORT.md)
+[Documentation](docs/README.md) · [Releases](https://github.com/mortoize/mod-instance-tools/releases) · [Changelog](CHANGELOG.md) · [Support](SUPPORT.md)
 
 </div>
 
@@ -27,7 +27,7 @@
 
 Use the paired source set from **mortoize/wotlk-deployment**. Review the current guide and configuration before enabling the component.
 
-[README_EN.md](README_EN.md) Â· [README_CS.md](README_CS.md)
+[README_EN.md](README_EN.md) · [README_CS.md](README_CS.md)
 
 The supported complete build targets Linux/amd64 and original WoW 3.3.5a. Module availability in the binary
 and runtime enablement are separate; review each component's configuration and migration guide.

@@ -1,6 +1,6 @@
 # Instance Tools documentation
 
-[Overview](../README.md) Â· [Changelog](../CHANGELOG.md) Â· [Maintenance](../MAINTENANCE.md)
+[Overview](../README.md) · [Changelog](../CHANGELOG.md) · [Maintenance](../MAINTENANCE.md)
 
 ## Current guides
 
