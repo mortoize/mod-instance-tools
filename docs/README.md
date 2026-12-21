@@ -1,11 +1,10 @@
 # Instance Tools documentation
 
-[Overview](../README.md) · [Changelog](../CHANGELOG.md) · [Maintenance](../MAINTENANCE.md)
+[Overview](../README.md) Â· [Changelog](../CHANGELOG.md) Â· [Maintenance](../MAINTENANCE.md)
 
 ## Current guides
 
 - [README_EN.md](../README_EN.md)
-- [README_CS.md](../README_CS.md)
 
 ## Development and support
 
@@ -15,3 +14,5 @@
 - [Established visual identity](branding/README.md)
 
 Earlier README snapshots under history/ are historical evidence. Follow the current own guides and Deployment source lock.
+
+Historical Czech documentation remains in README_CS.md; the current own behavior is documented in README_EN.md.
