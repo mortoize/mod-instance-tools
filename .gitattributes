@@ -1,0 +1,5 @@
+* text=auto eol=lf
+
+# Versioned repository artwork is binary-safe.
+*.png binary
+*.svg text eol=lf
